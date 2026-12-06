@@ -206,12 +206,19 @@ where
     }
 
     /**
-    Get the authenticated users orders
-    * # Returns
-    * - `Ok(OrderList<Order>)` if the orders were fetched successfully
-    * - `Err(ApiError)` if there was an error fetching the orders
-    */
-    pub async fn my_orders(&self) -> Result<OrderList<Order>, ApiError> {
+     * Sync orders into the cache without replacing the whole list.
+     *
+     * Existing orders are updated in place only when changed, new orders are
+     * added, and cached orders missing from `orders` are removed.
+     *
+     * Returns the orders that were added, updated, and removed.
+     */
+    pub fn sync_orders(&self, orders: OrderList<Order>) -> OrderSync {
+        let mut ca_orders = self.orders.lock().unwrap();
+        ca_orders.sync(orders)
+    }
+
+    async fn fetch_my_orders(&self) -> Result<(OrderList<Order>, OrderSync), ApiError> {
         let client = self.client.upgrade().expect("Client should not be dropped");
 
         match client
@@ -228,14 +235,31 @@ where
         {
             Ok((orders, _, _)) => {
                 let orders = OrderList::new(orders.data);
-                let mut ca_orders = self.orders.lock().unwrap();
-                *ca_orders = orders.clone();
-                Ok(orders)
+                let changes = self.sync_orders(orders.clone());
+                Ok((orders, changes))
             }
-            Err(e) => {
-                return Err(e);
-            }
+            Err(e) => Err(e),
         }
+    }
+
+    /**
+    Get the authenticated users orders
+    * # Returns
+    * - `Ok(OrderList<Order>)` if the orders were fetched successfully
+    * - `Err(ApiError)` if there was an error fetching the orders
+    */
+    pub async fn my_orders(&self) -> Result<OrderList<Order>, ApiError> {
+        self.fetch_my_orders().await.map(|(orders, _)| orders)
+    }
+
+    /**
+    Get the authenticated users orders and the changes made to the cache
+    * # Returns
+    * - `Ok((OrderList<Order>, OrderSync))` if the orders were fetched successfully
+    * - `Err(ApiError)` if there was an error fetching the orders
+    */
+    pub async fn my_orders_with_changes(&self) -> Result<(OrderList<Order>, OrderSync), ApiError> {
+        self.fetch_my_orders().await
     }
 
     /**

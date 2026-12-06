@@ -1,4 +1,4 @@
-use std::{fmt::Display, marker::PhantomData};
+use std::{collections::HashSet, fmt::Display, marker::PhantomData};
 
 use serde::{Deserialize, Serialize};
 
@@ -300,6 +300,7 @@ impl<State: OrderLike + Clone> OrderList<State> {
             }
         }
     }
+
     /*
     Remove an order by its ID.
     # Arguments
@@ -433,6 +434,94 @@ impl<State: OrderLike + Clone> OrderList<State> {
             orders.iter().collect::<Vec<_>>()
         };
         filtered_orders.iter().map(|o| o.platinum()).collect()
+    }
+}
+
+fn preserve_properties(existing: &Order, incoming: &mut Order) {
+    let mut properties = existing.properties.clone();
+    properties.merge_properties(incoming.properties.properties.clone(), false, false);
+    incoming.properties = properties;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OrderSync {
+    pub added: Vec<Order>,
+    pub updated: Vec<Order>,
+    pub removed: Vec<Order>,
+}
+
+impl OrderList<Order> {
+    /*
+    Merge a snapshot into the list by ID.
+
+    Existing orders are updated only when changed, new orders are added,
+    and orders missing from the snapshot are removed. Local properties on
+    existing orders are preserved.
+
+    Returns the orders that were added, updated, and removed.
+    */
+    pub fn sync(&mut self, orders: OrderList<Order>) -> OrderSync {
+        let incoming = orders.to_vec();
+        let incoming_ids: HashSet<String> = incoming.iter().map(|o| o.id.clone()).collect();
+        let mut changes = OrderSync::default();
+
+        self.sell_orders.retain(|o| {
+            if incoming_ids.contains(&o.id) {
+                true
+            } else {
+                changes.removed.push(o.clone());
+                false
+            }
+        });
+        self.buy_orders.retain(|o| {
+            if incoming_ids.contains(&o.id) {
+                true
+            } else {
+                changes.removed.push(o.clone());
+                false
+            }
+        });
+
+        for mut order in incoming {
+            let sell_index = self.sell_orders.iter().position(|o| o.id == order.id);
+            let buy_index = self.buy_orders.iter().position(|o| o.id == order.id);
+
+            match (sell_index, buy_index) {
+                (Some(index), _) if order.order_type == OrderType::Sell => {
+                    preserve_properties(&self.sell_orders[index], &mut order);
+                    if self.sell_orders[index] != order {
+                        self.sell_orders[index] = order.clone();
+                        changes.updated.push(order);
+                    }
+                }
+                (_, Some(index)) if order.order_type == OrderType::Buy => {
+                    preserve_properties(&self.buy_orders[index], &mut order);
+                    if self.buy_orders[index] != order {
+                        self.buy_orders[index] = order.clone();
+                        changes.updated.push(order);
+                    }
+                }
+                (Some(index), _) => {
+                    let existing = self.sell_orders.remove(index);
+                    preserve_properties(&existing, &mut order);
+                    changes.updated.push(order.clone());
+                    self.add(order);
+                }
+                (_, Some(index)) => {
+                    let existing = self.buy_orders.remove(index);
+                    preserve_properties(&existing, &mut order);
+                    changes.updated.push(order.clone());
+                    self.add(order);
+                }
+                _ => {
+                    changes.added.push(order.clone());
+                    self.add(order);
+                }
+            }
+        }
+
+        self.sort_by_platinum();
+        changes
     }
 }
 

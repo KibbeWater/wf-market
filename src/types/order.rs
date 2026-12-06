@@ -1,3 +1,5 @@
+use std::hash::{Hash, Hasher};
+
 use serde::{Deserialize, Serialize};
 
 use crate::{enums::*, types::*};
@@ -6,7 +8,7 @@ pub struct Owned;
 #[derive(Clone)]
 pub struct Unowned;
 
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
 pub struct Order {
     pub id: String,
     #[serde(rename = "type")]
@@ -52,6 +54,14 @@ impl Default for Order {
             updated_at: String::new(),
             properties: Properties::default(),
         }
+    }
+}
+
+impl Hash for Order {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.item_id.hash(state);
+        self.order_type.hash(state);
+        self.subtype.hash(state);
     }
 }
 

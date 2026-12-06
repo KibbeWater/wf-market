@@ -2,7 +2,7 @@ use crate::{
     client::{Authenticated, Client},
     enums::*,
     errors::ApiError,
-    types::{CreateOrderParams, SubType, TopOrdersFilters, UpdateOrderParams},
+    types::{CreateOrderParams, Order, OrderList, SubType, TopOrdersFilters, UpdateOrderParams},
 };
 use dotenv::dotenv;
 use serde_json::json;
@@ -308,6 +308,80 @@ async fn close_order() {
             assert!(false, "Authentication failed: {:?}", e);
         }
     }
+}
+
+#[test]
+fn sync_updates_adds_and_removes() {
+    fn cached_order(id: &str, order_type: OrderType, platinum: u32) -> Order {
+        Order {
+            id: id.into(),
+            order_type,
+            platinum,
+            quantity: 1,
+            item_id: "item".into(),
+            ..Order::default()
+        }
+    }
+
+    let a = cached_order("a", OrderType::Sell, 100);
+    let mut b = cached_order("b", OrderType::Sell, 200);
+    b.properties.set_property_value("note", "keep");
+    let c = cached_order("c", OrderType::Sell, 300);
+    let mut cache = OrderList::new(vec![a.clone(), b.clone(), c]);
+
+    let mut changed_b = cached_order("b", OrderType::Sell, 150);
+    changed_b.properties.set_property_value("tag", "new");
+    let d = cached_order("d", OrderType::Buy, 50);
+    let e = cached_order("e", OrderType::Sell, 75);
+    let changes = cache.sync(OrderList::new(vec![a.clone(), changed_b, d.clone(), e]));
+
+    assert_eq!(
+        changes
+            .added
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["e", "d"]
+    );
+    assert_eq!(
+        changes
+            .updated
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["b"]
+    );
+    assert_eq!(
+        changes
+            .removed
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["c"]
+    );
+    assert_eq!(cache.get_by_id("a"), Some(a));
+    assert_eq!(cache.get_by_id("c"), None);
+    assert_eq!(cache.get_by_id("b").unwrap().platinum, 150);
+    let cached_b = cache.get_by_id("b").unwrap();
+    assert_eq!(
+        cached_b
+            .properties
+            .get_property_value("note", String::new()),
+        "keep"
+    );
+    assert_eq!(
+        cached_b.properties.get_property_value("tag", String::new()),
+        "new"
+    );
+    assert_eq!(
+        cache
+            .sell_orders
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["e", "a", "b"]
+    );
+    assert_eq!(cache.buy_orders, vec![d]);
 }
 
 #[tokio::test]
