@@ -416,24 +416,27 @@ impl<State: Clone + 'static> Client<State> {
                         // Attempt to parse the body as a ResponseError
                         let wfm_err = match version {
                             ApiVersion::V1 => {
-                                let error_body = match serde_json::from_str::<Value>(&body) {
-                                    Ok(v) => v,
-                                    Err(e) => {
-                                        self.emit_err(&error);
-                                        return Err(ApiError::ParsingError(error, e));
+                                let error_body = if status == reqwest::StatusCode::FORBIDDEN {
+                                    json!({ "error": &body })
+                                } else {
+                                    match serde_json::from_str::<Value>(&body) {
+                                        Ok(v) => v,
+                                        Err(e) => {
+                                            self.emit_err(&error);
+                                            return Err(ApiError::ParsingError(error, e));
+                                        }
                                     }
                                 };
                                 ResponseError::from_v1(error_body)
                             }
-                            ApiVersion::V2 => match serde_json::from_str::<ResponseError>(&body) {
-                                Ok(api_result) => api_result,
-                                Err(e) => {
-                                    self.emit_err(&error);
-                                    return Err(ApiError::ParsingError(error, e));
-                                }
-                            },
                             _ => match serde_json::from_str::<ResponseError>(&body) {
                                 Ok(api_result) => api_result,
+                                // ponytail: 403 bodies are often plain text from a WAF/proxy;
+                                // keep raw body as message instead of failing to parse.
+                                // Upgrade: detect Cloudflare challenge pages explicitly.
+                                Err(_) if status == reqwest::StatusCode::FORBIDDEN => {
+                                    ResponseError::from_v1(json!({ "error": &body }))
+                                }
                                 Err(e) => {
                                     self.emit_err(&error);
                                     return Err(ApiError::ParsingError(error, e));

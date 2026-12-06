@@ -81,3 +81,15 @@ async fn test_login_error_handling_and_masking() {
 
     println!("\n🎯 Test completed: Error handling functionality verified");
 }
+
+#[test]
+fn test_from_v1_accepts_plain_text_error_body() {
+    use crate::errors::ResponseError;
+    use serde_json::json;
+
+    let err = ResponseError::from_v1(json!({ "error": "Forbidden by proxy" }));
+    assert!(err.contains_error("Forbidden by proxy"));
+
+    let err = ResponseError::from_v1(json!({ "error": "302 to /login" }));
+    assert!(err.contains_error("302 to /login"));
+}
